@@ -16,11 +16,15 @@ You can also show only estates that are open to visitors, or only plots that hav
 - Results are kept until the plugin or game restarts. Click a ward again to refresh it.
 - Third-party plugins are against the game's terms of service. Use at your own risk.
 
-## Install a development build
+## Install
 
-1. Get the built files: open the latest run under **Actions** and download the `WardTagFilter` artifact, or build it yourself as below. Unzip it into a folder you will keep.
-2. In game, open `/xlsettings`, then **Experimental**, and add the full path of `WardTagFilter.dll` under **Dev Plugin Locations**. Save.
-3. Open `/xlplugins`, then **Dev Tools > Installed Dev Plugins**, and enable Ward Tag Filter.
+1. In game, open `/xlsettings`, then **Experimental**.
+2. Under **Custom Plugin Repositories**, paste this link, press **+**, and save:
+
+   ```
+   https://raw.githubusercontent.com/sharpordull/HousingWardFilter/main/repo.json
+   ```
+3. Open `/xlplugins`, search for **Ward Tag Filter**, and install it.
 
 ## Build
 
@@ -31,3 +35,8 @@ dotnet build -c Release
 ```
 
 The output is in `WardTagFilter/bin/x64/Release`.
+
+## Release
+
+1. Set the new version in both `WardTagFilter/WardTagFilter.csproj` and `repo.json`, and push to `main`.
+2. On GitHub, open **Actions > Release** and choose **Run workflow**. It builds the plugin and publishes the release.

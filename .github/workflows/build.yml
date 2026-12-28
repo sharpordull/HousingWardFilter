@@ -27,6 +27,18 @@ jobs:
       - name: Build
         run: dotnet build --configuration Release
 
+      - name: Check that repo.json matches the built plugin
+        run: |
+          Expand-Archive WardTagFilter/bin/x64/Release/WardTagFilter/latest.zip check
+          Get-ChildItem check
+          $built = Get-Content check/WardTagFilter.json -Raw | ConvertFrom-Json
+          $listed = (Get-Content repo.json -Raw | ConvertFrom-Json)[0]
+          $built | Format-List
+          if (-not (Test-Path check/WardTagFilter.dll)) { throw "The plugin DLL is missing from the zip" }
+          foreach ($field in 'InternalName', 'AssemblyVersion', 'DalamudApiLevel') {
+            if ("$($built.$field)" -ne "$($listed.$field)") { throw "$field differs: built $($built.$field), repo.json $($listed.$field)" }
+          }
+
       - uses: actions/upload-artifact@v4
         with:
           name: WardTagFilter
