@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="Dalamud.NET.Sdk/15.0.0">
+  <PropertyGroup>
+    <Version>0.1.0.0</Version>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Author>sharpordull</Author>
+    <Name>Ward Tag Filter</Name>
+    <Punchline>Filter residential ward plots by estate tag.</Punchline>
+    <Description>Adds a window beside the residential ward menu that lists plots by estate tag, such as Photo Studio or Café.
+Click through wards as usual and matching plots build up in one list. The plugin never sends requests to the server.</Description>
+    <RepoUrl>https://github.com/sharpordull/WardTagFilter</RepoUrl>
+    <Tags>housing;ward;estate;tags;filter</Tags>
+  </PropertyGroup>
+</Project>

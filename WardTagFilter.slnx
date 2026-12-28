@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="WardTagFilter/WardTagFilter.csproj">
+    <Platform Project="x64" />
+  </Project>
+</Solution>

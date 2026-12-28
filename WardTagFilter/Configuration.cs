@@ -1,0 +1,26 @@
+using System;
+using System.Collections.Generic;
+using Dalamud.Configuration;
+
+namespace WardTagFilter;
+
+[Serializable]
+public sealed class Configuration : IPluginConfiguration
+{
+    public int Version { get; set; } = 1;
+
+    /// <summary>Open and close the window together with the game's ward menu.</summary>
+    public bool OpenWithWardMenu { get; set; } = true;
+
+    /// <summary>Keep the window attached to the right-hand side of the ward menu.</summary>
+    public bool AttachToWardMenu { get; set; } = true;
+
+    public bool OnlyOpenToVisitors { get; set; }
+
+    public bool MatchAllTags { get; set; }
+
+    /// <summary>HousingAppeal row IDs.</summary>
+    public HashSet<byte> SelectedTags { get; set; } = [];
+
+    public void Save() => Plugin.PluginInterface.SavePluginConfig(this);
+}

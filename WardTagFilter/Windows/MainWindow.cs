@@ -1,0 +1,260 @@
+using System.Collections.Generic;
+using System.Linq;
+using System.Numerics;
+using Dalamud.Bindings.ImGui;
+using Dalamud.Interface.Utility;
+using Dalamud.Interface.Utility.Raii;
+using Dalamud.Interface.Windowing;
+using Lumina.Excel.Sheets;
+
+namespace WardTagFilter.Windows;
+
+public sealed class MainWindow : Window
+{
+    private const int WardCount = 30;
+
+    private readonly Configuration config;
+    private readonly WardStore store;
+
+    // Names come from the game's own data, so they follow the client language.
+    private readonly List<(byte Id, string Name)> tags;
+    private readonly Dictionary<byte, string> tagNames;
+
+    private DistrictKey? selected;
+    private DistrictKey? lastLatest;
+    private List<Plot> results = [];
+    private int resultsRevision = -1;
+    private bool dirty = true;
+
+    public MainWindow(Configuration config, WardStore store)
+        : base("Ward Tag Filter###WardTagFilter")
+    {
+        this.config = config;
+        this.store = store;
+
+        tags = Plugin.Data.GetExcelSheet<HousingAppeal>()
+                     .Where(r => r.RowId is > 0 and <= byte.MaxValue)
+                     .OrderBy(r => r.Order)
+                     .Select(r => ((byte)r.RowId, r.Tag.ExtractText()))
+                     .Where(t => t.Item2.Length > 0)
+                     .ToList();
+        tagNames = tags.ToDictionary(t => t.Id, t => t.Name);
+
+        Size = new Vector2(480, 520);
+        SizeCondition = ImGuiCond.FirstUseEver;
+        SizeConstraints = new WindowSizeConstraints
+        {
+            MinimumSize = new Vector2(380, 260),
+            MaximumSize = new Vector2(float.MaxValue, float.MaxValue),
+        };
+    }
+
+    public override void PreDraw()
+    {
+        Position = null;
+        if (!config.AttachToWardMenu)
+            return;
+
+        var menu = Plugin.GameGui.GetAddonByName(Plugin.WardMenuName);
+        if (menu.IsNull || !menu.IsVisible)
+            return;
+
+        Position = ImGuiHelpers.MainViewport.Pos + menu.Position + new Vector2(menu.ScaledWidth, 0);
+        PositionCondition = ImGuiCond.Always;
+    }
+
+    public override void Draw()
+    {
+        // Follow the game to whichever district was viewed last.
+        if (store.Latest != lastLatest)
+        {
+            selected = lastLatest = store.Latest;
+            dirty = true;
+        }
+
+        DrawFilters();
+        ImGui.Separator();
+
+        if (selected is not { } district)
+        {
+            ImGui.TextWrapped("Open a residential ward menu at an aetheryte (Residential District Aethernet, " +
+                              "then Go to specified ward) and click a ward to load its plots.");
+            return;
+        }
+
+        DrawDistrict(district);
+        RefreshResults(district);
+        DrawResults();
+    }
+
+    private void DrawFilters()
+    {
+        var preview = config.SelectedTags.Count == 0
+            ? "Any tag"
+            : string.Join(", ", tags.Where(t => config.SelectedTags.Contains(t.Id)).Select(t => t.Name));
+
+        ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X - (60 * ImGuiHelpers.GlobalScale));
+        using (var combo = ImRaii.Combo("##tags", preview, ImGuiComboFlags.HeightLarge))
+        {
+            if (combo)
+            {
+                foreach (var (id, name) in tags)
+                {
+                    var on = config.SelectedTags.Contains(id);
+                    if (!ImGui.Selectable($"{name}##{id}", on, ImGuiSelectableFlags.DontClosePopups))
+                        continue;
+
+                    if (!config.SelectedTags.Remove(id))
+                        config.SelectedTags.Add(id);
+                    Changed();
+                }
+            }
+        }
+
+        ImGui.SameLine();
+        if (ImGui.Button("Reset"))
+        {
+            config.SelectedTags.Clear();
+            Changed();
+        }
+
+        var onlyOpen = config.OnlyOpenToVisitors;
+        if (ImGui.Checkbox("Open to visitors", ref onlyOpen))
+        {
+            config.OnlyOpenToVisitors = onlyOpen;
+            Changed();
+        }
+
+        ImGui.SameLine();
+        var matchAll = config.MatchAllTags;
+        if (ImGui.Checkbox("Match every tag", ref matchAll))
+        {
+            config.MatchAllTags = matchAll;
+            Changed();
+        }
+
+        ImGui.SameLine();
+        if (ImGui.Button("Options"))
+            ImGui.OpenPopup("options");
+
+        using var popup = ImRaii.Popup("options");
+        if (!popup)
+            return;
+
+        var openWithMenu = config.OpenWithWardMenu;
+        if (ImGui.Checkbox("Open and close with the ward menu", ref openWithMenu))
+        {
+            config.OpenWithWardMenu = openWithMenu;
+            config.Save();
+        }
+
+        var attach = config.AttachToWardMenu;
+        if (ImGui.Checkbox("Attach to the ward menu", ref attach))
+        {
+            config.AttachToWardMenu = attach;
+            config.Save();
+        }
+
+        if (ImGui.Button("Forget loaded wards"))
+            store.Clear();
+    }
+
+    private void DrawDistrict(DistrictKey district)
+    {
+        ImGui.SetNextItemWidth(-1);
+        using (var combo = ImRaii.Combo("##district", DistrictName(district)))
+        {
+            if (combo)
+            {
+                foreach (var option in store.Districts)
+                {
+                    if (ImGui.Selectable(DistrictName(option), option == district))
+                    {
+                        selected = option;
+                        dirty = true;
+                    }
+                }
+            }
+        }
+
+        var seen = store.WardsSeen(district);
+        ImGui.TextDisabled($"{seen} of {WardCount} wards loaded");
+        if (seen < WardCount && ImGui.IsItemHovered())
+            ImGui.SetTooltip("Click these wards in the game menu to load them:\n" +
+                             string.Join(", ", store.MissingWards(district, WardCount)));
+    }
+
+    private void RefreshResults(DistrictKey district)
+    {
+        if (selected != district)
+            return; // Changed in the dropdown just now; refresh on the next frame.
+        if (!dirty && resultsRevision == store.Revision)
+            return;
+
+        results = store.Plots(district)
+                       .Where(p => PlotFilter.Matches(p, config.SelectedTags, config.MatchAllTags, config.OnlyOpenToVisitors))
+                       .ToList();
+        resultsRevision = store.Revision;
+        dirty = false;
+    }
+
+    private void DrawResults()
+    {
+        ImGui.SameLine();
+        ImGui.TextDisabled($"- {results.Count} matching plots");
+
+        using var table = ImRaii.Table("plots", 5,
+            ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY | ImGuiTableFlags.BordersInnerV | ImGuiTableFlags.Resizable,
+            ImGui.GetContentRegionAvail());
+        if (!table)
+            return;
+
+        ImGui.TableSetupScrollFreeze(0, 1);
+        ImGui.TableSetupColumn("Ward", ImGuiTableColumnFlags.WidthFixed, 40 * ImGuiHelpers.GlobalScale);
+        ImGui.TableSetupColumn("Plot", ImGuiTableColumnFlags.WidthFixed, 60 * ImGuiHelpers.GlobalScale);
+        ImGui.TableSetupColumn("Open", ImGuiTableColumnFlags.WidthFixed, 40 * ImGuiHelpers.GlobalScale);
+        ImGui.TableSetupColumn("Tags", ImGuiTableColumnFlags.WidthStretch, 2);
+        ImGui.TableSetupColumn("Owner", ImGuiTableColumnFlags.WidthStretch, 1);
+        ImGui.TableHeadersRow();
+
+        // Up to 1,800 rows, so only build the visible ones.
+        var clipper = new ImGuiListClipper();
+        clipper.Begin(results.Count);
+        while (clipper.Step())
+        {
+            for (var i = clipper.DisplayStart; i < clipper.DisplayEnd; i++)
+                DrawRow(results[i]);
+        }
+
+        clipper.End();
+    }
+
+    private void DrawRow(Plot plot)
+    {
+        ImGui.TableNextRow();
+        ImGui.TableNextColumn();
+        ImGui.TextUnformatted(plot.Ward.ToString());
+        ImGui.TableNextColumn();
+        ImGui.TextUnformatted(plot.IsSubdivision ? $"{plot.Number} (sub)" : plot.Number.ToString());
+        ImGui.TableNextColumn();
+        ImGui.TextUnformatted(plot.OpenToVisitors ? "Yes" : "No");
+        ImGui.TableNextColumn();
+        ImGui.TextUnformatted(string.Join(", ", plot.Tags.Select(t => tagNames.GetValueOrDefault(t, $"Tag {t}"))));
+        ImGui.TableNextColumn();
+        ImGui.TextUnformatted(plot.Owner);
+    }
+
+    private void Changed()
+    {
+        config.Save();
+        dirty = true;
+    }
+
+    private static string DistrictName(DistrictKey key)
+    {
+        var place = Plugin.Data.GetExcelSheet<TerritoryType>().GetRowOrDefault(key.TerritoryId)
+                          ?.PlaceName.ValueNullable?.Name.ExtractText();
+        var world = Plugin.Data.GetExcelSheet<World>().GetRowOrDefault(key.WorldId)?.Name.ExtractText();
+        return $"{place ?? $"District {key.TerritoryId}"} ({world ?? $"World {key.WorldId}"})";
+    }
+}
