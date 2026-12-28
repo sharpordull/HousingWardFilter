@@ -5,15 +5,17 @@ using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 
 namespace WardTagFilter;
 
-/// <summary>Records each ward's plot list as the game receives it. Read-only: nothing is sent or changed.</summary>
+/// <summary>Records each ward's plot list as the game receives it.</summary>
 public sealed unsafe class WardListener : IDisposable
 {
     private readonly WardStore store;
+    private readonly WardLoader loader;
     private readonly Hook<AgentHousingPortal.Delegates.ReadPacket> hook;
 
-    public WardListener(WardStore store)
+    public WardListener(WardStore store, WardLoader loader)
     {
         this.store = store;
+        this.loader = loader;
         hook = Plugin.Interop.HookFromAddress<AgentHousingPortal.Delegates.ReadPacket>(
             AgentHousingPortal.Addresses.ReadPacket.Value, OnReadPacket);
         hook.Enable();
@@ -32,7 +34,9 @@ public sealed unsafe class WardListener : IDisposable
                 return;
 
             var (district, ward, plots) = WardPacketReader.Read(packet);
-            store.SetWard(district, ward, plots);
+            var now = DateTime.UtcNow;
+            store.SetWard(district, ward, plots, now);
+            loader.OnWardReceived(district, ward, now);
             Plugin.Log.Debug($"Read ward {ward} in {district}: {plots.Count} owned plots");
         }
         catch (Exception ex)

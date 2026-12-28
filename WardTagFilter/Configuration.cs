@@ -19,6 +19,9 @@ public sealed class Configuration : IPluginConfiguration
 
     public bool MatchAllTags { get; set; }
 
+    /// <summary>Loaded wards older than this count as out of date.</summary>
+    public int MaxAgeHours { get; set; } = 24;
+
     /// <summary>HousingAppeal row IDs.</summary>
     public HashSet<byte> SelectedTags { get; set; } = [];
 

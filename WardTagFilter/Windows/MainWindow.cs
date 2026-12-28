@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
@@ -11,10 +12,9 @@ namespace WardTagFilter.Windows;
 
 public sealed class MainWindow : Window
 {
-    private const int WardCount = 30;
-
     private readonly Configuration config;
     private readonly WardStore store;
+    private readonly WardLoader loader;
 
     // Names come from the game's own data, so they follow the client language.
     private readonly List<(byte Id, string Name)> tags;
@@ -22,15 +22,16 @@ public sealed class MainWindow : Window
 
     private DistrictKey? selected;
     private DistrictKey? lastLatest;
-    private List<Plot> results = [];
+    private List<SeenPlot> results = [];
     private int resultsRevision = -1;
     private bool dirty = true;
 
-    public MainWindow(Configuration config, WardStore store)
+    public MainWindow(Configuration config, WardStore store, WardLoader loader)
         : base("Ward Tag Filter###WardTagFilter")
     {
         this.config = config;
         this.store = store;
+        this.loader = loader;
 
         tags = Plugin.Data.GetExcelSheet<HousingAppeal>()
                      .Where(r => r.RowId is > 0 and <= byte.MaxValue)
@@ -40,7 +41,7 @@ public sealed class MainWindow : Window
                      .ToList();
         tagNames = tags.ToDictionary(t => t.Id, t => t.Name);
 
-        Size = new Vector2(480, 520);
+        Size = new Vector2(540, 560);
         SizeCondition = ImGuiCond.FirstUseEver;
         SizeConstraints = new WindowSizeConstraints
         {
@@ -55,7 +56,7 @@ public sealed class MainWindow : Window
         if (!config.AttachToWardMenu)
             return;
 
-        var menu = Plugin.GameGui.GetAddonByName(Plugin.WardMenuName);
+        var menu = Plugin.GameGui.GetAddonByName(WardMenu.Name);
         if (menu.IsNull || !menu.IsVisible)
             return;
 
@@ -72,6 +73,9 @@ public sealed class MainWindow : Window
             dirty = true;
         }
 
+        if (selected == null && (selected = store.MostRecent()) != null)
+            dirty = true;
+
         DrawFilters();
         ImGui.Separator();
 
@@ -83,6 +87,7 @@ public sealed class MainWindow : Window
         }
 
         DrawDistrict(district);
+        DrawLoader(district);
         RefreshResults(district);
         DrawResults();
     }
@@ -155,8 +160,22 @@ public sealed class MainWindow : Window
             config.Save();
         }
 
-        if (ImGui.Button("Forget loaded wards"))
-            store.Clear();
+        var maxAge = config.MaxAgeHours;
+        ImGui.SetNextItemWidth(120 * ImGuiHelpers.GlobalScale);
+        if (ImGui.InputInt("Hours until a ward is out of date", ref maxAge))
+        {
+            config.MaxAgeHours = Math.Clamp(maxAge, 1, 24 * 365);
+            config.Save();
+        }
+
+        using (ImRaii.Disabled(!ImGui.GetIO().KeyCtrl || loader.IsRunning))
+        {
+            if (ImGui.Button("Forget all saved wards"))
+                store.Clear();
+        }
+
+        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+            ImGui.SetTooltip("Hold Ctrl to use this.");
     }
 
     private void DrawDistrict(DistrictKey district)
@@ -178,10 +197,47 @@ public sealed class MainWindow : Window
         }
 
         var seen = store.WardsSeen(district);
-        ImGui.TextDisabled($"{seen} of {WardCount} wards loaded");
-        if (seen < WardCount && ImGui.IsItemHovered())
-            ImGui.SetTooltip("Click these wards in the game menu to load them:\n" +
-                             string.Join(", ", store.MissingWards(district, WardCount)));
+        ImGui.TextDisabled($"{seen} of {WardStore.WardCount} wards loaded");
+        ImGui.SameLine();
+        ImGui.TextDisabled($"- {results.Count} matching plots");
+    }
+
+    private void DrawLoader(DistrictKey district)
+    {
+        if (loader.IsRunning)
+        {
+            if (ImGui.Button("Stop"))
+                loader.Stop();
+
+            ImGui.SameLine();
+            ImGui.ProgressBar((float)loader.Done / loader.Total, new Vector2(-1, 0), $"{loader.Done} of {loader.Total}");
+            return;
+        }
+
+        var now = DateTime.UtcNow;
+        var wards = store.WardsToLoad(district, now.AddHours(-config.MaxAgeHours)).ToList();
+        var isMenuDistrict = loader.MenuDistrict == district;
+
+        using (ImRaii.Disabled(!isMenuDistrict))
+        {
+            var label = wards.Count > 0
+                ? $"Load {wards.Count} missing or old wards###load"
+                : $"Reload all {WardStore.WardCount} wards###load";
+            if (ImGui.Button(label))
+                loader.Start(wards.Count > 0 ? wards : Enumerable.Range(1, WardStore.WardCount), now);
+        }
+
+        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+        {
+            ImGui.SetTooltip(!isMenuDistrict
+                ? "Open this district's ward menu first."
+                : "Selects each ward in the game menu for you, about one per second.\n" +
+                  "This sends the same requests to the server as clicking them." +
+                  (wards.Count > 0 ? $"\n\nWards: {string.Join(", ", wards)}" : string.Empty));
+        }
+
+        if (loader.Message != null)
+            ImGui.TextWrapped(loader.Message);
     }
 
     private void RefreshResults(DistrictKey district)
@@ -192,7 +248,7 @@ public sealed class MainWindow : Window
             return;
 
         results = store.Plots(district)
-                       .Where(p => PlotFilter.Matches(p, config.SelectedTags, config.MatchAllTags, config.OnlyOpenToVisitors))
+                       .Where(p => PlotFilter.Matches(p.Plot, config.SelectedTags, config.MatchAllTags, config.OnlyOpenToVisitors))
                        .ToList();
         resultsRevision = store.Revision;
         dirty = false;
@@ -200,10 +256,7 @@ public sealed class MainWindow : Window
 
     private void DrawResults()
     {
-        ImGui.SameLine();
-        ImGui.TextDisabled($"- {results.Count} matching plots");
-
-        using var table = ImRaii.Table("plots", 5,
+        using var table = ImRaii.Table("plots", 6,
             ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY | ImGuiTableFlags.BordersInnerV | ImGuiTableFlags.Resizable,
             ImGui.GetContentRegionAvail());
         if (!table)
@@ -215,6 +268,7 @@ public sealed class MainWindow : Window
         ImGui.TableSetupColumn("Open", ImGuiTableColumnFlags.WidthFixed, 40 * ImGuiHelpers.GlobalScale);
         ImGui.TableSetupColumn("Tags", ImGuiTableColumnFlags.WidthStretch, 2);
         ImGui.TableSetupColumn("Owner", ImGuiTableColumnFlags.WidthStretch, 1);
+        ImGui.TableSetupColumn("Updated", ImGuiTableColumnFlags.WidthFixed, 60 * ImGuiHelpers.GlobalScale);
         ImGui.TableHeadersRow();
 
         // Up to 1,800 rows, so only build the visible ones.
@@ -229,8 +283,9 @@ public sealed class MainWindow : Window
         clipper.End();
     }
 
-    private void DrawRow(Plot plot)
+    private void DrawRow(SeenPlot row)
     {
+        var plot = row.Plot;
         ImGui.TableNextRow();
         ImGui.TableNextColumn();
         ImGui.TextUnformatted(plot.Ward.ToString());
@@ -242,7 +297,17 @@ public sealed class MainWindow : Window
         ImGui.TextUnformatted(string.Join(", ", plot.Tags.Select(t => tagNames.GetValueOrDefault(t, $"Tag {t}"))));
         ImGui.TableNextColumn();
         ImGui.TextUnformatted(plot.Owner);
+        ImGui.TableNextColumn();
+        ImGui.TextDisabled(Age(DateTime.UtcNow - row.SeenUtc));
     }
+
+    private static string Age(TimeSpan age) => age switch
+    {
+        { TotalMinutes: < 1 } => "now",
+        { TotalHours: < 1 } => $"{(int)age.TotalMinutes}m ago",
+        { TotalDays: < 1 } => $"{(int)age.TotalHours}h ago",
+        _ => $"{(int)age.TotalDays}d ago",
+    };
 
     private void Changed()
     {
