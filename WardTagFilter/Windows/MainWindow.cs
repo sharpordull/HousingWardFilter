@@ -20,6 +20,8 @@ public sealed class MainWindow : Window
     private readonly List<(byte Id, string Name)> tags;
     private readonly Dictionary<byte, string> tagNames;
 
+    private readonly ThemePainter painter = new();
+
     private DistrictKey? selected;
     private DistrictKey? lastLatest;
     private List<SeenPlot> results = [];
@@ -52,6 +54,8 @@ public sealed class MainWindow : Window
 
     public override void PreDraw()
     {
+        painter.Push(Themes.Find(config.Theme));
+
         Position = null;
         if (!config.AttachToWardMenu)
             return;
@@ -64,8 +68,11 @@ public sealed class MainWindow : Window
         PositionCondition = ImGuiCond.Always;
     }
 
+    public override void PostDraw() => painter.Pop();
+
     public override void Draw()
     {
+        painter.DrawBackground(config.AnimateGlitter);
         // Follow the game to whichever district was viewed last.
         if (store.Latest != lastLatest)
         {
@@ -146,6 +153,9 @@ public sealed class MainWindow : Window
         if (!popup)
             return;
 
+        DrawThemePicker();
+        ImGui.Separator();
+
         var openWithMenu = config.OpenWithWardMenu;
         if (ImGui.Checkbox("Open and close with the ward menu", ref openWithMenu))
         {
@@ -176,6 +186,43 @@ public sealed class MainWindow : Window
 
         if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
             ImGui.SetTooltip("Hold Ctrl to use this.");
+    }
+
+    private void DrawThemePicker()
+    {
+        const string dalamudName = "Same as Dalamud";
+        var theme = Themes.Find(config.Theme);
+
+        ImGui.SetNextItemWidth(180 * ImGuiHelpers.GlobalScale);
+        using (var combo = ImRaii.Combo("Theme", theme?.Name ?? dalamudName, ImGuiComboFlags.HeightLargest))
+        {
+            if (combo)
+            {
+                Option(Themes.DalamudId, dalamudName, theme == null);
+                foreach (var option in Themes.All)
+                    Option(option.Id, option.Name, option == theme);
+            }
+        }
+
+        if (theme is not { Glitter: true })
+            return;
+
+        var animate = config.AnimateGlitter;
+        if (ImGui.Checkbox("Animate the glitter", ref animate))
+        {
+            config.AnimateGlitter = animate;
+            config.Save();
+        }
+
+        void Option(string id, string name, bool isSelected)
+        {
+            // Stay open, so that themes can be tried one after another.
+            if (!ImGui.Selectable($"{name}##{id}", isSelected, ImGuiSelectableFlags.DontClosePopups))
+                return;
+
+            config.Theme = id;
+            config.Save();
+        }
     }
 
     private void DrawDistrict(DistrictKey district)

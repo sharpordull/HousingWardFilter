@@ -22,6 +22,12 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>Loaded wards older than this count as out of date.</summary>
     public int MaxAgeHours { get; set; } = 24;
 
+    /// <summary>See <see cref="Themes"/>.</summary>
+    public string Theme { get; set; } = Themes.DalamudId;
+
+    /// <summary>Turn off for a still version of the Glitter theme.</summary>
+    public bool AnimateGlitter { get; set; } = true;
+
     /// <summary>HousingAppeal row IDs.</summary>
     public HashSet<byte> SelectedTags { get; set; } = [];
 

@@ -10,6 +10,14 @@ A [Dalamud](https://github.com/goatcorp/Dalamud) plugin for FINAL FANTASY XIV th
 
 You can also show only estates that are open to visitors, or only plots that have every selected tag. `/wardtags` shows or hides the window.
 
+## Themes
+
+Choose a theme under **Options**. It applies straight away, only to this plugin's window, and you can change it whenever you like.
+
+- **Same as Dalamud** (default) keeps your own Dalamud style.
+- **Dark, Light, Classic FF, Clear Blue, Clear White, Clear Green, Clear Grey** and **Clear Pink** are based on the game's own themes.
+- **Glitter** adds twinkling stars and drifting glitter. Turn off **Animate the glitter** for a still version.
+
 ## Good to know
 
 - The game only sends a ward's plots when that ward is selected, so the list covers the wards that have been loaded.
