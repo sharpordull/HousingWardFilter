@@ -3,7 +3,7 @@
     "Author": "sharpordull",
     "Name": "Ward Tag Filter",
     "InternalName": "WardTagFilter",
-    "AssemblyVersion": "0.3.0.0",
+    "AssemblyVersion": "0.4.0.0",
     "Punchline": "Filter residential ward plots by estate tag.",
     "Description": "Adds a window beside the residential ward menu that lists plots by estate tag, such as Photo Studio or Café.\nMatching plots build up in one list as you click through wards, and are remembered between sessions. An optional button steps through the missing or old wards for you.",
     "RepoUrl": "https://github.com/sharpordull/HousingWardFilter",
