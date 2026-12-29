@@ -26,18 +26,3 @@ You can also show only estates that are open to visitors, or only plots that hav
    https://raw.githubusercontent.com/sharpordull/HousingWardFilter/main/repo.json
    ```
 3. Open `/xlplugins`, search for **Ward Tag Filter**, and install it.
-
-## Build
-
-You need the .NET 10 SDK, and XIVLauncher must have run the game with Dalamud at least once.
-
-```
-dotnet build -c Release
-```
-
-The output is in `WardTagFilter/bin/x64/Release`.
-
-## Release
-
-1. Set the new version in both `WardTagFilter/WardTagFilter.csproj` and `repo.json`, and push to `main`.
-2. On GitHub, open **Actions > Release** and choose **Run workflow**. It builds the plugin and publishes the release.
