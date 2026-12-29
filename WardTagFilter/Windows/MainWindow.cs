@@ -12,9 +12,12 @@ namespace WardTagFilter.Windows;
 
 public sealed class MainWindow : Window
 {
+    private const string PlotMenu = "plotmenu";
+
     private readonly Configuration config;
     private readonly WardStore store;
     private readonly WardLoader loader;
+    private readonly PlotTravel travel;
 
     // Names come from the game's own data, so they follow the client language.
     private readonly List<(byte Id, string Name)> tags;
@@ -28,12 +31,16 @@ public sealed class MainWindow : Window
     private int resultsRevision = -1;
     private bool dirty = true;
 
-    public MainWindow(Configuration config, WardStore store, WardLoader loader)
+    // The plot whose right-click menu is open.
+    private (DistrictKey District, Plot Plot)? menuTarget;
+
+    public MainWindow(Configuration config, WardStore store, WardLoader loader, PlotTravel travel)
         : base("Ward Tag Filter###WardTagFilter")
     {
         this.config = config;
         this.store = store;
         this.loader = loader;
+        this.travel = travel;
 
         tags = Plugin.Data.GetExcelSheet<HousingAppeal>()
                      .Where(r => r.RowId is > 0 and <= byte.MaxValue)
@@ -95,8 +102,11 @@ public sealed class MainWindow : Window
 
         DrawDistrict(district);
         DrawLoader(district);
+        DrawTrip();
         RefreshResults(district);
-        DrawResults();
+        if (DrawResults(district))
+            ImGui.OpenPopup(PlotMenu);
+        DrawPlotMenu();
     }
 
     private void DrawFilters()
@@ -265,7 +275,7 @@ public sealed class MainWindow : Window
         var wards = store.WardsToLoad(district, now.AddHours(-config.MaxAgeHours)).ToList();
         var isMenuDistrict = loader.MenuDistrict == district;
 
-        using (ImRaii.Disabled(!isMenuDistrict))
+        using (ImRaii.Disabled(!isMenuDistrict || travel.IsActive))
         {
             var label = wards.Count > 0
                 ? $"Load {wards.Count} missing or old wards###load"
@@ -287,6 +297,46 @@ public sealed class MainWindow : Window
             ImGui.TextWrapped(loader.Message);
     }
 
+    private void DrawTrip()
+    {
+        if (travel.IsActive)
+        {
+            if (ImGui.Button("Stop###stoptrip"))
+                travel.Stop();
+
+            ImGui.SameLine();
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextUnformatted($"Going to {travel.Destination}");
+        }
+        else if (travel.Message != null)
+        {
+            ImGui.TextWrapped(travel.Message);
+        }
+    }
+
+    private void DrawPlotMenu()
+    {
+        using var popup = ImRaii.Popup(PlotMenu);
+        if (!popup || menuTarget is not { } target)
+            return;
+
+        // Includes the world, because going there may mean changing it.
+        ImGui.TextDisabled($"{DistrictName(target.District)}, ward {target.Plot.Ward}, plot {target.Plot.Number}");
+
+        var problem = travel.Problem(target.District);
+        using (ImRaii.Disabled(problem != null))
+        {
+            if (ImGui.Selectable("Go to plot"))
+            {
+                loader.Stop();
+                travel.Start(target.District, target.Plot, DateTime.UtcNow);
+            }
+        }
+
+        if (problem != null)
+            ImGui.TextDisabled(problem);
+    }
+
     private void RefreshResults(DistrictKey district)
     {
         if (selected != district)
@@ -301,13 +351,16 @@ public sealed class MainWindow : Window
         dirty = false;
     }
 
-    private void DrawResults()
+    /// <summary>Returns whether a row was right-clicked.</summary>
+    private bool DrawResults(DistrictKey district)
     {
         using var table = ImRaii.Table("plots", 6,
             ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY | ImGuiTableFlags.BordersInnerV | ImGuiTableFlags.Resizable,
             ImGui.GetContentRegionAvail());
         if (!table)
-            return;
+            return false;
+
+        var clicked = false;
 
         ImGui.TableSetupScrollFreeze(0, 1);
         ImGui.TableSetupColumn("Ward", ImGuiTableColumnFlags.WidthFixed, 40 * ImGuiHelpers.GlobalScale);
@@ -324,18 +377,22 @@ public sealed class MainWindow : Window
         while (clipper.Step())
         {
             for (var i = clipper.DisplayStart; i < clipper.DisplayEnd; i++)
-                DrawRow(results[i]);
+                clicked |= DrawRow(district, results[i]);
         }
 
         clipper.End();
+        return clicked;
     }
 
-    private void DrawRow(SeenPlot row)
+    private bool DrawRow(DistrictKey district, SeenPlot row)
     {
         var plot = row.Plot;
         ImGui.TableNextRow();
         ImGui.TableNextColumn();
-        ImGui.TextUnformatted(plot.Ward.ToString());
+        ImGui.Selectable($"{plot.Ward}##{plot.Ward}-{plot.Number}", false, ImGuiSelectableFlags.SpanAllColumns);
+        var clicked = ImGui.IsItemClicked(ImGuiMouseButton.Right);
+        if (clicked)
+            menuTarget = (district, plot);
         ImGui.TableNextColumn();
         ImGui.TextUnformatted(plot.IsSubdivision ? $"{plot.Number} (sub)" : plot.Number.ToString());
         ImGui.TableNextColumn();
@@ -346,6 +403,7 @@ public sealed class MainWindow : Window
         ImGui.TextUnformatted(plot.Owner);
         ImGui.TableNextColumn();
         ImGui.TextDisabled(Age(DateTime.UtcNow - row.SeenUtc));
+        return clicked;
     }
 
     private static string Age(TimeSpan age) => age switch

@@ -1,6 +1,7 @@
 using System;
 using Dalamud.Game.Addon.Lifecycle;
 using Dalamud.Game.Addon.Lifecycle.AddonArgTypes;
+using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Game.Command;
 using Dalamud.Interface.Windowing;
 using Dalamud.IoC;
@@ -21,6 +22,7 @@ public sealed class Plugin : IDalamudPlugin
     [PluginService] internal static IAddonLifecycle AddonLifecycle { get; private set; } = null!;
     [PluginService] internal static IGameGui GameGui { get; private set; } = null!;
     [PluginService] internal static IFramework Framework { get; private set; } = null!;
+    [PluginService] internal static ICondition Condition { get; private set; } = null!;
     [PluginService] internal static IPluginLog Log { get; private set; } = null!;
 
     private readonly Configuration config;
@@ -28,7 +30,11 @@ public sealed class Plugin : IDalamudPlugin
     private readonly MainWindow mainWindow;
     private readonly WardListener listener;
     private readonly WardLoader loader = new(WardMenu.IsReady, WardMenu.SelectWard);
+    private readonly PlotTravel travel = new(new Lifestream(PluginInterface), IsPlayerFree, WardMenu.CancelOne);
     private readonly WardFile file;
+
+    // The ward menu closed during a trip, so the window stays for its Stop button and closes afterwards.
+    private bool closeAfterTrip;
 
     public Plugin()
     {
@@ -42,7 +48,7 @@ public sealed class Plugin : IDalamudPlugin
         file = new WardFile(store);
         file.Load();
 
-        mainWindow = new MainWindow(config, store, loader);
+        mainWindow = new MainWindow(config, store, loader, travel);
         windows.AddWindow(mainWindow);
 
         Commands.AddHandler(CommandName, new CommandInfo((_, _) => mainWindow.Toggle())
@@ -82,10 +88,24 @@ public sealed class Plugin : IDalamudPlugin
             Log.Error(ex, "Could not load the next ward");
             loader.Stop("Stopped because of an error. See /xllog.");
         }
+
+        travel.Tick(DateTime.UtcNow);
+        if (!closeAfterTrip || travel.IsActive)
+            return;
+
+        closeAfterTrip = false;
+        if (travel.Message == null)
+            mainWindow.IsOpen = false;
     }
+
+    private static bool IsPlayerFree() => !Condition.Any(
+        ConditionFlag.Occupied, ConditionFlag.OccupiedInEvent, ConditionFlag.OccupiedInQuestEvent,
+        ConditionFlag.OccupiedInCutSceneEvent, ConditionFlag.OccupiedSummoningBell,
+        ConditionFlag.BetweenAreas, ConditionFlag.BetweenAreas51);
 
     private void OnWardMenuOpened(AddonEvent type, AddonArgs args)
     {
+        closeAfterTrip = false;
         if (config.OpenWithWardMenu)
             mainWindow.IsOpen = true;
     }
@@ -94,7 +114,12 @@ public sealed class Plugin : IDalamudPlugin
     {
         loader.OnMenuClosed();
         file.SaveIfChanged();
-        if (config.OpenWithWardMenu)
+        if (!config.OpenWithWardMenu)
+            return;
+
+        if (travel.IsActive)
+            closeAfterTrip = true;
+        else
             mainWindow.IsOpen = false;
     }
 }
