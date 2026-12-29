@@ -1,6 +1,8 @@
 name: Release
 
-# Run by hand from the Actions tab to publish the version set in the project file.
+# Run by hand from the Actions tab.
+# On main: publishes the version set in the project file to everyone.
+# On any other branch: publishes a pre-release with its own test link, which nobody else's plugin list uses.
 on:
   workflow_dispatch:
 
@@ -23,9 +25,11 @@ jobs:
           Expand-Archive -Force dalamud.zip "$env:AppData\XIVLauncher\addon\Hooks\dev"
 
       - name: Build
+        if: github.ref_name == 'main'
         run: dotnet build --configuration Release
 
       - name: Check that repo.json matches the built plugin
+        if: github.ref_name == 'main'
         run: |
           Expand-Archive WardTagFilter/bin/x64/Release/WardTagFilter/latest.zip check
           Get-ChildItem check
@@ -38,9 +42,35 @@ jobs:
           }
 
       - name: Publish
+        if: github.ref_name == 'main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $version = (Get-Content check/WardTagFilter.json -Raw | ConvertFrom-Json).AssemblyVersion
           gh release create "v$version" WardTagFilter/bin/x64/Release/WardTagFilter/latest.zip --target $env:GITHUB_SHA --title "v$version" --generate-notes
           if ($LASTEXITCODE -ne 0) { throw "Could not create release v$version. Does it already exist?" }
+
+      # The run number goes in the version, so that Dalamud offers each new test build as an update.
+      - name: Build test version
+        if: github.ref_name != 'main'
+        run: |
+          $version = [xml](Get-Content WardTagFilter/WardTagFilter.csproj -Raw)
+          $parts = "$($version.Project.PropertyGroup.Version)".Trim().Split('.')
+          dotnet build --configuration Release "-p:Version=$($parts[0]).$($parts[1]).$($parts[2]).$env:GITHUB_RUN_NUMBER"
+
+      - name: Make test listing
+        id: test
+        if: github.ref_name != 'main'
+        run: ./.github/scripts/test-listing.ps1 -Branch $env:GITHUB_REF_NAME -Repository $env:GITHUB_REPOSITORY
+
+      - name: Publish test version
+        if: github.ref_name != 'main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.test.outputs.tag }}
+          LINK: ${{ steps.test.outputs.link }}
+        run: |
+          gh release delete $env:TAG --yes --cleanup-tag 2>$null
+          gh release create $env:TAG test/latest.zip test/repo.json --prerelease --latest=false --target $env:GITHUB_SHA --title "Test build of $env:GITHUB_REF_NAME" --notes "For testing only. Custom plugin repository link: $env:LINK"
+          if ($LASTEXITCODE -ne 0) { throw "Could not publish the test build" }
+          "Test link for Dalamud: $env:LINK" | Out-File -Append $env:GITHUB_STEP_SUMMARY

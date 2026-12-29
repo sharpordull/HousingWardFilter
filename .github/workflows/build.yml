@@ -44,3 +44,14 @@ jobs:
           name: WardTagFilter
           path: WardTagFilter/bin/x64/Release/
           if-no-files-found: error
+
+      # Not published; this only checks that the Release workflow will be able to make a test build.
+      - name: Check test listing
+        if: github.event_name == 'push' && github.ref_name != 'main'
+        run: |
+          $version = [xml](Get-Content WardTagFilter/WardTagFilter.csproj -Raw)
+          $parts = "$($version.Project.PropertyGroup.Version)".Trim().Split('.')
+          dotnet build --configuration Release "-p:Version=$($parts[0]).$($parts[1]).$($parts[2]).$env:GITHUB_RUN_NUMBER"
+          ./.github/scripts/test-listing.ps1 -Branch $env:GITHUB_REF_NAME -Repository $env:GITHUB_REPOSITORY
+          $made = Get-Content test/repo.json -Raw | ConvertFrom-Json -NoEnumerate
+          if ($made -isnot [array] -or $made[0].AssemblyVersion -ne "$($parts[0]).$($parts[1]).$($parts[2]).$env:GITHUB_RUN_NUMBER") { throw "The test listing is wrong" }
